@@ -1,0 +1,16 @@
+.deps/
+build/
+out/
+dist/
+.vs/
+.vscode/
+.idea/
+CMakeUserPresets.json
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+*.log
+__pycache__/
+*.pyc
+
