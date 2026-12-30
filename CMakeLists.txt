@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(ida-i18n VERSION 1.0.0 LANGUAGES CXX)
+project(ida-i18n VERSION 0.1.0 LANGUAGES CXX)
 
 function(idai18n_resolve_qt out_var)
   set(_candidates)
