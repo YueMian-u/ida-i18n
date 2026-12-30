@@ -1,14 +1,15 @@
 #pragma once
 
 #include <QByteArray>
+#include <QChar>
 #include <QHash>
 #include <QRegularExpression>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include <functional>
-#include <optional>
 
 enum class TextContext
 {
@@ -30,53 +31,55 @@ struct NormalizedText
   bool had_colon = false;
 };
 
-class TranslationCatalog
+class LanguageCatalog
 {
 public:
-  TranslationCatalog();
-  ~TranslationCatalog();
+  LanguageCatalog();
+  ~LanguageCatalog();
 
-  TranslationCatalog(const TranslationCatalog &) = delete;
-  TranslationCatalog &operator=(const TranslationCatalog &) = delete;
+  LanguageCatalog(const LanguageCatalog &) = delete;
+  LanguageCatalog &operator=(const LanguageCatalog &) = delete;
 
-  bool loadEmbedded(QString *error = nullptr);
-  bool loadFromUtf8(const QByteArray &utf8, QString *error = nullptr);
-  bool loadFromFile(const QString &path, QString *error = nullptr);
+  bool loadEmbedded(const QString &language_code, QString *error = nullptr);
 
   int size() const { return entries_.size(); }
-  QStringList warnings() const { return warnings_; }
-  QStringList duplicateKeys() const { return duplicate_keys_; }
+  int ruleCount() const { return rule_templates_.size(); }
+  QString languageCode() const { return language_code_; }
+  const QStringList &warnings() const { return warnings_; }
 
   QString translate(const QString &raw, TextContext context = TextContext::Plain,
                     bool *changed = nullptr) const;
-  QString translateRichText(const QString &raw, TextContext context = TextContext::Display,
-                            bool *changed = nullptr) const;
   QString translateStyleText(const QString &raw, bool *changed = nullptr) const;
-  bool hasEntryFor(const QString &raw) const;
 
   static NormalizedText normalize(const QString &raw);
-  static QString normalizeKey(const QString &raw);
-  static QStringList placeholderTokens(const QString &text);
 
 private:
   struct DynamicRule
   {
-    QString pattern;
-    std::function<QString(const QRegularExpressionMatch &)> format;
+    QString id;
+    std::function<QStringList(const QRegularExpressionMatch &)> arguments;
   };
 
+  bool loadFromCsv(const QString &language_code, const QByteArray &csv,
+                   QString *error = nullptr);
+  void reset();
   bool addEntry(const QString &source, const QString &translation, int line_number);
+  bool addRuleTemplate(const QString &rule_id, const QString &translation, int line_number);
   QString lookupNormalized(const QString &key, bool *found = nullptr) const;
   QString applyDynamicRules(const QString &text, bool *matched = nullptr) const;
+  QString formatRule(const QString &rule_id, const QStringList &arguments) const;
   QString translateSingleLine(const QString &raw, TextContext context, bool *changed) const;
+  QString translateRichText(const QString &raw, TextContext context, bool *changed) const;
+  QString colonText() const;
   void buildDynamicRules();
 
   QHash<QString, QString> entries_;
   QHash<QString, QString> folded_entries_;
   QSet<QString> ambiguous_folded_;
+  QHash<QString, QString> rule_templates_;
   QVector<DynamicRule> dynamic_rules_;
   QVector<QRegularExpression> compiled_rules_;
+  QString language_code_;
   QStringList warnings_;
-  QStringList duplicate_keys_;
 };
 

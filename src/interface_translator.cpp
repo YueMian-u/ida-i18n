@@ -1,13 +1,13 @@
-#include <ida_i18n/ui_translator.h>
+#include "interface_translator.h"
+
+#include "languages.h"
 
 #include <QAbstractButton>
 #include <QAbstractItemModel>
 #include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
-#include <QCheckBox>
 #include <QComboBox>
-#include <QDialog>
 #include <QDir>
 #include <QDockWidget>
 #include <QEvent>
@@ -23,13 +23,10 @@
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QProxyStyle>
-#include <QPushButton>
-#include <QRadioButton>
 #include <QStyle>
 #include <QStyleFactory>
 #include <QStyleOption>
 #include <QTabBar>
-#include <QTextDocument>
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolBar>
@@ -43,7 +40,6 @@
 
 namespace
 {
-constexpr auto kKeepTextProperty = "idazhcn_keep_text";
 const QString kOrigPrefix = QStringLiteral("_idazhcn_orig_");
 const QString kAppliedPrefix = QStringLiteral("_idazhcn_applied_");
 
@@ -58,6 +54,25 @@ bool has_ascii_letter(const QString &text)
   return false;
 }
 
+QString first_column(const QString &text)
+{
+  const qsizetype tab = text.indexOf(QLatin1Char('\t'));
+  return tab < 0 ? text : text.left(tab);
+}
+
+QString source_measure_text(const QString &raw)
+{
+  const NormalizedText parsed = LanguageCatalog::normalize(first_column(raw));
+  return parsed.body + parsed.colon + parsed.ellipsis;
+}
+
+int measure_width(const QFontMetrics &metrics, const QString &text, int flags, bool bounding)
+{
+  if (bounding)
+    return metrics.boundingRect(QRect(), flags, text).width();
+  return metrics.size(flags, text).width();
+}
+
 QStyle *makeBaseStyle(const QString &preferred_key)
 {
   QStyle *base = nullptr;
@@ -66,11 +81,6 @@ QStyle *makeBaseStyle(const QString &preferred_key)
   if (!base && QApplication::style())
     base = QStyleFactory::create(QApplication::style()->name());
   return base;
-}
-
-QString normalized_nonempty(const QString &text)
-{
-  return text.trimmed();
 }
 
 QStyle *unwrap_base_style(QStyle *style)
@@ -103,7 +113,7 @@ QStyle *unwrap_base_style(QStyle *style)
 class TranslationProxyStyle final : public QProxyStyle
 {
 public:
-  TranslationProxyStyle(UiTranslator *owner, const QString &preferred_key)
+  TranslationProxyStyle(InterfaceTranslator *owner, const QString &preferred_key)
       : QProxyStyle(makeBaseStyle(preferred_key)), owner_(owner)
   {
   }
@@ -122,119 +132,71 @@ public:
       case CE_MenuBarItem:
       case CE_MenuItem:
       {
-        if (const auto *opt = qstyleoption_cast<const QStyleOptionMenuItem *>(option))
-        {
-          bool changed = false;
-          const QString zh = owner_->styleTranslate(opt->text, &changed);
-          if (changed)
-          {
-            QStyleOptionMenuItem copy(*opt);
-            copy.text = zh;
-            QProxyStyle::drawControl(element, &copy, painter, widget);
-            return;
-          }
-        }
+        const auto *opt = qstyleoption_cast<const QStyleOptionMenuItem *>(option);
+        if (opt && drawTranslatedControl(
+                       element, *opt, painter, widget, opt->text,
+                       [](QStyleOptionMenuItem &copy, const QString &text) { copy.text = text; }))
+          return;
         break;
       }
       case CE_TabBarTab:
       case CE_TabBarTabLabel:
       {
-        if (const auto *opt = qstyleoption_cast<const QStyleOptionTab *>(option))
-        {
-          bool changed = false;
-          const QString zh = owner_->styleTranslate(opt->text, &changed);
-          if (changed)
-          {
-            QStyleOptionTab copy(*opt);
-            copy.text = zh;
-            QProxyStyle::drawControl(element, &copy, painter, widget);
-            return;
-          }
-        }
+        const auto *opt = qstyleoption_cast<const QStyleOptionTab *>(option);
+        if (opt && drawTranslatedControl(
+                       element, *opt, painter, widget, opt->text,
+                       [](QStyleOptionTab &copy, const QString &text) { copy.text = text; }))
+          return;
         break;
       }
       case CE_Header:
       case CE_HeaderSection:
       case CE_HeaderLabel:
       {
-        if (const auto *opt = qstyleoption_cast<const QStyleOptionHeader *>(option))
-        {
-          bool changed = false;
-          const QString zh = owner_->styleTranslate(opt->text, &changed);
-          if (changed)
-          {
-            QStyleOptionHeader copy(*opt);
-            copy.text = zh;
-            QProxyStyle::drawControl(element, &copy, painter, widget);
-            return;
-          }
-        }
+        const auto *opt = qstyleoption_cast<const QStyleOptionHeader *>(option);
+        if (opt && drawTranslatedControl(
+                       element, *opt, painter, widget, opt->text,
+                       [](QStyleOptionHeader &copy, const QString &text) { copy.text = text; }))
+          return;
         break;
       }
       case CE_ToolButtonLabel:
       {
-        if (const auto *opt = qstyleoption_cast<const QStyleOptionToolButton *>(option))
-        {
-          bool changed = false;
-          const QString zh = owner_->styleTranslate(opt->text, &changed);
-          if (changed)
-          {
-            QStyleOptionToolButton copy(*opt);
-            copy.text = zh;
-            QProxyStyle::drawControl(element, &copy, painter, widget);
-            return;
-          }
-        }
+        const auto *opt = qstyleoption_cast<const QStyleOptionToolButton *>(option);
+        if (opt && drawTranslatedControl(
+                       element, *opt, painter, widget, opt->text,
+                       [](QStyleOptionToolButton &copy, const QString &text) { copy.text = text; }))
+          return;
         break;
       }
       case CE_PushButtonLabel:
       case CE_CheckBoxLabel:
       case CE_RadioButtonLabel:
       {
-        if (const auto *opt = qstyleoption_cast<const QStyleOptionButton *>(option))
-        {
-          bool changed = false;
-          const QString zh = owner_->styleTranslate(opt->text, &changed);
-          if (changed)
-          {
-            QStyleOptionButton copy(*opt);
-            copy.text = zh;
-            QProxyStyle::drawControl(element, &copy, painter, widget);
-            return;
-          }
-        }
+        const auto *opt = qstyleoption_cast<const QStyleOptionButton *>(option);
+        if (opt && drawTranslatedControl(
+                       element, *opt, painter, widget, opt->text,
+                       [](QStyleOptionButton &copy, const QString &text) { copy.text = text; }))
+          return;
         break;
       }
       case CE_ComboBoxLabel:
       {
-        if (const auto *opt = qstyleoption_cast<const QStyleOptionComboBox *>(option))
-        {
-          bool changed = false;
-          const QString zh = owner_->styleTranslate(opt->currentText, &changed);
-          if (changed)
-          {
-            QStyleOptionComboBox copy(*opt);
-            copy.currentText = zh;
-            QProxyStyle::drawControl(element, &copy, painter, widget);
-            return;
-          }
-        }
+        const auto *opt = qstyleoption_cast<const QStyleOptionComboBox *>(option);
+        if (opt && drawTranslatedControl(
+                       element, *opt, painter, widget, opt->currentText,
+                       [](QStyleOptionComboBox &copy, const QString &text)
+                       { copy.currentText = text; }))
+          return;
         break;
       }
       case CE_ItemViewItem:
       {
-        if (const auto *opt = qstyleoption_cast<const QStyleOptionViewItem *>(option))
-        {
-          bool changed = false;
-          const QString zh = owner_->styleTranslate(opt->text, &changed);
-          if (changed)
-          {
-            QStyleOptionViewItem copy(*opt);
-            copy.text = zh;
-            QProxyStyle::drawControl(element, &copy, painter, widget);
-            return;
-          }
-        }
+        const auto *opt = qstyleoption_cast<const QStyleOptionViewItem *>(option);
+        if (opt && drawTranslatedControl(
+                       element, *opt, painter, widget, opt->text,
+                       [](QStyleOptionViewItem &copy, const QString &text) { copy.text = text; }))
+          return;
         break;
       }
       default:
@@ -251,11 +213,11 @@ public:
       if (const auto *opt = qstyleoption_cast<const QStyleOptionGroupBox *>(option))
       {
         bool changed = false;
-        const QString zh = owner_->styleTranslate(opt->text, &changed);
+        const QString translated = owner_->styleTranslate(opt->text, &changed);
         if (changed)
         {
           QStyleOptionGroupBox copy(*opt);
-          copy.text = zh;
+          copy.text = translated;
           QProxyStyle::drawComplexControl(control, &copy, painter, widget);
           return;
         }
@@ -271,10 +233,10 @@ public:
     if (owner_ && owner_->isActive() && !text.isEmpty())
     {
       bool changed = false;
-      const QString zh = owner_->styleTranslate(text, &changed);
+      const QString translated = owner_->styleTranslate(text, &changed);
       if (changed)
       {
-        QProxyStyle::drawItemText(painter, rect, flags, palette, enabled, zh, textRole);
+        QProxyStyle::drawItemText(painter, rect, flags, palette, enabled, translated, textRole);
         return;
       }
     }
@@ -287,104 +249,39 @@ public:
     if (!owner_ || !owner_->isActive() || !option)
       return QProxyStyle::sizeFromContents(type, option, size, widget);
 
-    const auto split_tab = [](const QString &text)
-    {
-      const qsizetype tab = text.indexOf(QLatin1Char('\t'));
-      return tab < 0 ? text : text.left(tab);
-    };
-    const auto measure_source = [&](const QString &raw)
-    {
-      const NormalizedText n = TranslationCatalog::normalize(split_tab(raw));
-      return n.body + n.colon + n.ellipsis;
-    };
-    const auto measure_size = [&](const QString &text, bool use_bounding)
-    {
-      const QFontMetrics fm(option->fontMetrics);
-      const int flags = Qt::TextSingleLine | Qt::TextShowMnemonic;
-      if (use_bounding)
-        return fm.boundingRect(QRect(), flags, text).size();
-      return fm.size(flags, text);
-    };
-    const auto adjusted_for_text = [&](const QString &source_raw, const QString &zh_raw,
-                                       bool use_bounding, bool width_only)
-    {
-      const QString source = measure_source(source_raw);
-      const QString zh = split_tab(zh_raw);
-      if (source.isEmpty() || zh.isEmpty())
-        return size;
-      const QSize old_size = measure_size(source, use_bounding);
-      const QSize new_size = measure_size(zh, use_bounding);
-      QSize adjusted = size;
-      adjusted.setWidth(std::max(0, size.width() + new_size.width() - old_size.width()));
-      if (!width_only)
-        adjusted.setHeight(std::max(0, size.height() + new_size.height() - old_size.height()));
-      return adjusted;
-    };
+    QSize result;
 
     switch (type)
     {
       case CT_MenuBarItem:
-      {
-        if (const auto *opt = qstyleoption_cast<const QStyleOptionMenuItem *>(option))
-        {
-          bool changed = false;
-          const QString zh = owner_->styleTranslate(opt->text, &changed);
-          if (changed)
-          {
-            QStyleOptionMenuItem copy(*opt);
-            copy.text = zh;
-            return QProxyStyle::sizeFromContents(
-                type, &copy, adjusted_for_text(opt->text, zh, false, false), widget);
-          }
-        }
-        break;
-      }
       case CT_MenuItem:
       {
-        if (const auto *opt = qstyleoption_cast<const QStyleOptionMenuItem *>(option))
-        {
-          bool changed = false;
-          const QString zh = owner_->styleTranslate(opt->text, &changed);
-          if (changed)
-          {
-            QStyleOptionMenuItem copy(*opt);
-            copy.text = zh;
-            return QProxyStyle::sizeFromContents(
-                type, &copy, adjusted_for_text(opt->text, zh, true, true), widget);
-          }
-        }
+        const auto *opt = qstyleoption_cast<const QStyleOptionMenuItem *>(option);
+        if (opt && sizeTranslatedControl(
+                       type, *opt, size, widget, opt->text, type == CT_MenuItem,
+                       [](QStyleOptionMenuItem &copy, const QString &text) { copy.text = text; },
+                       &result))
+          return result;
         break;
       }
       case CT_TabBarTab:
       {
-        if (const auto *opt = qstyleoption_cast<const QStyleOptionTab *>(option))
-        {
-          bool changed = false;
-          const QString zh = owner_->styleTranslate(opt->text, &changed);
-          if (changed)
-          {
-            QStyleOptionTab copy(*opt);
-            copy.text = zh;
-            return QProxyStyle::sizeFromContents(
-                type, &copy, adjusted_for_text(opt->text, zh, false, true), widget);
-          }
-        }
+        const auto *opt = qstyleoption_cast<const QStyleOptionTab *>(option);
+        if (opt && sizeTranslatedControl(
+                       type, *opt, size, widget, opt->text, false,
+                       [](QStyleOptionTab &copy, const QString &text) { copy.text = text; },
+                       &result))
+          return result;
         break;
       }
       case CT_HeaderSection:
       {
-        if (const auto *opt = qstyleoption_cast<const QStyleOptionHeader *>(option))
-        {
-          bool changed = false;
-          const QString zh = owner_->styleTranslate(opt->text, &changed);
-          if (changed)
-          {
-            QStyleOptionHeader copy(*opt);
-            copy.text = zh;
-            return QProxyStyle::sizeFromContents(
-                type, &copy, adjusted_for_text(opt->text, zh, true, true), widget);
-          }
-        }
+        const auto *opt = qstyleoption_cast<const QStyleOptionHeader *>(option);
+        if (opt && sizeTranslatedControl(
+                       type, *opt, size, widget, opt->text, true,
+                       [](QStyleOptionHeader &copy, const QString &text) { copy.text = text; },
+                       &result))
+          return result;
         break;
       }
       case CT_ToolButton:
@@ -394,52 +291,36 @@ public:
         {
           break;
         }
-        if (const auto *opt = qstyleoption_cast<const QStyleOptionToolButton *>(option))
-        {
-          bool changed = false;
-          const QString zh = owner_->styleTranslate(opt->text, &changed);
-          if (changed)
-          {
-            QStyleOptionToolButton copy(*opt);
-            copy.text = zh;
-            return QProxyStyle::sizeFromContents(
-                type, &copy, adjusted_for_text(opt->text, zh, false, false), widget);
-          }
-        }
+        const auto *opt = qstyleoption_cast<const QStyleOptionToolButton *>(option);
+        if (opt && sizeTranslatedControl(
+                       type, *opt, size, widget, opt->text, false,
+                       [](QStyleOptionToolButton &copy, const QString &text)
+                       { copy.text = text; },
+                       &result))
+          return result;
         break;
       }
       case CT_PushButton:
       case CT_CheckBox:
       case CT_RadioButton:
       {
-        if (const auto *opt = qstyleoption_cast<const QStyleOptionButton *>(option))
-        {
-          bool changed = false;
-          const QString zh = owner_->styleTranslate(opt->text, &changed);
-          if (changed)
-          {
-            QStyleOptionButton copy(*opt);
-            copy.text = zh;
-            return QProxyStyle::sizeFromContents(
-                type, &copy, adjusted_for_text(opt->text, zh, false, false), widget);
-          }
-        }
+        const auto *opt = qstyleoption_cast<const QStyleOptionButton *>(option);
+        if (opt && sizeTranslatedControl(
+                       type, *opt, size, widget, opt->text, false,
+                       [](QStyleOptionButton &copy, const QString &text) { copy.text = text; },
+                       &result))
+          return result;
         break;
       }
       case CT_ComboBox:
       {
-        if (const auto *opt = qstyleoption_cast<const QStyleOptionComboBox *>(option))
-        {
-          bool changed = false;
-          const QString zh = owner_->styleTranslate(opt->currentText, &changed);
-          if (changed)
-          {
-            QStyleOptionComboBox copy(*opt);
-            copy.currentText = zh;
-            return QProxyStyle::sizeFromContents(
-                type, &copy, adjusted_for_text(opt->currentText, zh, false, true), widget);
-          }
-        }
+        const auto *opt = qstyleoption_cast<const QStyleOptionComboBox *>(option);
+        if (opt && sizeTranslatedControl(
+                       type, *opt, size, widget, opt->currentText, false,
+                       [](QStyleOptionComboBox &copy, const QString &text)
+                       { copy.currentText = text; },
+                       &result))
+          return result;
         break;
       }
       case CT_ItemViewItem:
@@ -447,11 +328,11 @@ public:
         if (const auto *opt = qstyleoption_cast<const QStyleOptionViewItem *>(option))
         {
           bool changed = false;
-          const QString zh = owner_->styleTranslate(opt->text, &changed);
+          const QString translated = owner_->styleTranslate(opt->text, &changed);
           if (changed)
           {
             QStyleOptionViewItem copy(*opt);
-            copy.text = zh;
+            copy.text = translated;
             return QProxyStyle::sizeFromContents(type, &copy, size, widget);
           }
         }
@@ -464,32 +345,81 @@ public:
   }
 
 private:
-  UiTranslator *owner_ = nullptr;
+  template <typename Option, typename Setter>
+  bool drawTranslatedControl(ControlElement element, const Option &option, QPainter *painter,
+                             const QWidget *widget, const QString &text, Setter setter) const
+  {
+    bool changed = false;
+    const QString translated = owner_->styleTranslate(text, &changed);
+    if (!changed)
+      return false;
+    Option copy(option);
+    setter(copy, translated);
+    QProxyStyle::drawControl(element, &copy, painter, widget);
+    return true;
+  }
+
+  template <typename Option, typename Setter>
+  bool sizeTranslatedControl(ContentsType type, const Option &option, const QSize &size,
+                             const QWidget *widget, const QString &text, bool use_bounding,
+                             Setter setter, QSize *result) const
+  {
+    bool changed = false;
+    const QString translated = owner_->styleTranslate(text, &changed);
+    if (!changed)
+      return false;
+    const QString source = source_measure_text(text);
+    const QString translated_measure = first_column(translated);
+    if (source.isEmpty() || translated_measure.isEmpty())
+      return false;
+    const int flags = Qt::TextSingleLine | Qt::TextShowMnemonic;
+    const int source_width = measure_width(option.fontMetrics, source, flags, use_bounding);
+    const int translated_width =
+        measure_width(option.fontMetrics, translated_measure, flags, use_bounding);
+    QSize adjusted = size;
+    adjusted.setWidth(std::max(0, size.width() + translated_width - source_width));
+    Option copy(option);
+    setter(copy, translated);
+    if (result)
+      *result = QProxyStyle::sizeFromContents(type, &copy, adjusted, widget);
+    return true;
+  }
+
+  InterfaceTranslator *owner_ = nullptr;
 };
 
-UiTranslator::UiTranslator(QObject *parent) : QObject(parent)
+InterfaceTranslator::InterfaceTranslator(QObject *parent) : QObject(parent)
 {
 }
 
-UiTranslator::~UiTranslator()
+InterfaceTranslator::~InterfaceTranslator()
 {
   shutdown();
 }
 
-bool UiTranslator::initialize(QString *error)
+bool InterfaceTranslator::initialize(QString *error, const QString &language_code)
 {
   if (initialized_)
     return true;
   openDebugLog();
+  const QString code = normalizedLanguageCode(language_code);
+  const LanguageInfo *language = findLanguage(code);
+  if (!language || !language->translatable)
+  {
+    logLine(QStringLiteral("catalog disabled for language: %1").arg(code));
+    initialized_ = true;
+    return true;
+  }
   QString catalog_error;
-  if (!catalog_.loadEmbedded(&catalog_error))
+  if (!catalog_.loadEmbedded(code, &catalog_error))
   {
     if (error)
       *error = catalog_error;
     logLine(QStringLiteral("catalog load failed: %1").arg(catalog_error));
     return false;
   }
-  logLine(QStringLiteral("catalog loaded: %1 entries, %2 warnings")
+  logLine(QStringLiteral("catalog loaded for %1: %2 entries, %3 warnings")
+              .arg(code)
               .arg(catalog_.size())
               .arg(catalog_.warnings().size()));
   for (const QString &warning : catalog_.warnings())
@@ -498,7 +428,46 @@ bool UiTranslator::initialize(QString *error)
   return true;
 }
 
-QString UiTranslator::appStyleName() const
+bool InterfaceTranslator::setLanguage(const QString &language_code)
+{
+  if (!initialized_)
+  {
+    QString init_error;
+    if (!initialize(&init_error, normalizedLanguageCode(language_code)))
+      return false;
+  }
+  const QString code = normalizedLanguageCode(language_code);
+  const LanguageInfo *language = findLanguage(code);
+  if (!language || !language->translatable)
+  {
+    if (active_)
+      return setActive(false);
+    return true;
+  }
+  if (active_ && catalog_.languageCode() == code)
+  {
+    refreshNow();
+    return true;
+  }
+  if (active_)
+    setActive(false);
+  if (catalog_.languageCode() != code || catalog_.size() == 0)
+  {
+    QString load_error;
+    if (!catalog_.loadEmbedded(code, &load_error))
+    {
+      logLine(QStringLiteral("catalog load failed for %1: %2").arg(code, load_error));
+      return false;
+    }
+    logLine(QStringLiteral("catalog loaded for %1: %2 entries, %3 rule templates")
+                .arg(code)
+                .arg(catalog_.size())
+                .arg(catalog_.ruleCount()));
+  }
+  return setActive(true);
+}
+
+QString InterfaceTranslator::appStyleName() const
 {
   if (!QApplication::style())
     return {};
@@ -509,7 +478,7 @@ QString UiTranslator::appStyleName() const
   return QStringLiteral("%1 (%2) [%3]").arg(object, name, class_name);
 }
 
-QString UiTranslator::proxyBaseStyleName() const
+QString InterfaceTranslator::proxyBaseStyleName() const
 {
   if (!proxy_style_)
     return {};
@@ -522,7 +491,7 @@ QString UiTranslator::proxyBaseStyleName() const
   return QStringLiteral("%1 (%2) [%3]").arg(object, name, class_name);
 }
 
-void UiTranslator::createProxyStyle()
+void InterfaceTranslator::createProxyStyle()
 {
   if (proxy_style_ || !QApplication::instance())
     return;
@@ -544,16 +513,13 @@ void UiTranslator::createProxyStyle()
     const QString qss =
         static_cast<QApplication *>(QCoreApplication::instance())->styleSheet();
     logLine(QStringLiteral("application stylesheet length: %1").arg(qss.size()));
-    QFile qss_file(debug_log_path_ + QStringLiteral(".qss"));
-    if (qss_file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-      qss_file.write(qss.toUtf8());
   }
   proxy_style_ = new TranslationProxyStyle(this, preferred);
   logLine(QStringLiteral("style: application=%1, proxy base=%2")
               .arg(appStyleName(), proxyBaseStyleName()));
 }
 
-void UiTranslator::openDebugLog()
+void InterfaceTranslator::openDebugLog()
 {
   debug_log_path_ = QString::fromLocal8Bit(QT::qgetenv("IDAI18N_DEBUG")).trimmed();
   if (debug_log_path_.isEmpty())
@@ -568,7 +534,7 @@ void UiTranslator::openDebugLog()
   }
 }
 
-void UiTranslator::logLine(const QString &message) const
+void InterfaceTranslator::logLine(const QString &message) const
 {
   if (debug_log_path_.isEmpty())
     return;
@@ -580,12 +546,12 @@ void UiTranslator::logLine(const QString &message) const
   file.write("\n");
 }
 
-void UiTranslator::logMessage(const QString &message) const
+void InterfaceTranslator::logMessage(const QString &message) const
 {
   logLine(message);
 }
 
-bool UiTranslator::containsCjk(const QString &text)
+bool InterfaceTranslator::containsCjk(const QString &text)
 {
   for (const QChar ch : text)
   {
@@ -596,26 +562,17 @@ bool UiTranslator::containsCjk(const QString &text)
   return false;
 }
 
-QString UiTranslator::origPropertyName(const QString &id)
+QString InterfaceTranslator::origPropertyName(const QString &id)
 {
   return kOrigPrefix + id;
 }
 
-QString UiTranslator::appliedPropertyName(const QString &id)
+QString InterfaceTranslator::appliedPropertyName(const QString &id)
 {
   return kAppliedPrefix + id;
 }
 
-bool UiTranslator::translateText(const QString &original, TextContext context,
-                                 QString *translated, bool *changed) const
-{
-  const QString zh = catalog_.translate(original, context, changed);
-  if (translated)
-    *translated = zh;
-  return changed && *changed;
-}
-
-QString UiTranslator::styleTranslate(const QString &raw, bool *changed) const
+QString InterfaceTranslator::styleTranslate(const QString &raw, bool *changed) const
 {
   if (!active_)
   {
@@ -632,12 +589,7 @@ QString UiTranslator::styleTranslate(const QString &raw, bool *changed) const
   return out;
 }
 
-QString UiTranslator::plainTranslate(const QString &raw, TextContext context, bool *changed) const
-{
-  return catalog_.translate(raw, context, changed);
-}
-
-void UiTranslator::processTrackedText(QObject *object, const QString &id, const QString &current,
+void InterfaceTranslator::processTrackedText(QObject *object, const QString &id, const QString &current,
                                       const std::function<void(const QString &)> &setter,
                                       TextContext context)
 {
@@ -653,7 +605,7 @@ void UiTranslator::processTrackedText(QObject *object, const QString &id, const 
   if (applied_value.isValid() && orig_value.isValid() && current == applied)
     original = orig_value.toString();
 
-  const QString normalized = normalized_nonempty(original);
+  const QString normalized = original.trimmed();
   if (normalized.isEmpty() || containsCjk(normalized) || !has_ascii_letter(normalized))
   {
     if (applied_value.isValid() && current != applied)
@@ -665,8 +617,7 @@ void UiTranslator::processTrackedText(QObject *object, const QString &id, const 
   }
 
   bool changed = false;
-  QString translated;
-  translateText(original, context, &translated, &changed);
+  const QString translated = catalog_.translate(original, context, &changed);
   if (changed && translated != current)
   {
     object->setProperty(orig_name.toLatin1().constData(), original);
@@ -689,7 +640,7 @@ void UiTranslator::processTrackedText(QObject *object, const QString &id, const 
   }
 }
 
-void UiTranslator::restoreTrackedText(QObject *object, const QString &id, const QString &current,
+void InterfaceTranslator::restoreTrackedText(QObject *object, const QString &id, const QString &current,
                                       const std::function<void(const QString &)> &setter)
 {
   if (!object)
@@ -713,7 +664,7 @@ void UiTranslator::restoreTrackedText(QObject *object, const QString &id, const 
   }
 }
 
-void UiTranslator::processAction(QAction *action)
+void InterfaceTranslator::processAction(QAction *action)
 {
   if (!action || action->isSeparator())
     return;
@@ -735,7 +686,7 @@ void UiTranslator::processAction(QAction *action)
     noteMissingText(tooltip, QStringLiteral("action-tooltip"));
 }
 
-void UiTranslator::restoreAction(QAction *action)
+void InterfaceTranslator::restoreAction(QAction *action)
 {
   if (!action)
     return;
@@ -747,7 +698,7 @@ void UiTranslator::restoreAction(QAction *action)
                      [action](const QString &s) { action->setWhatsThis(s); });
 }
 
-void UiTranslator::processActions(QWidget *widget)
+void InterfaceTranslator::processActions(QWidget *widget)
 {
   if (!widget)
     return;
@@ -766,7 +717,7 @@ void UiTranslator::processActions(QWidget *widget)
   }
 }
 
-void UiTranslator::ensureStyled(QWidget *widget)
+void InterfaceTranslator::ensureStyled(QWidget *widget)
 {
   if (!widget || !proxy_style_)
     return;
@@ -790,7 +741,7 @@ void UiTranslator::ensureStyled(QWidget *widget)
   widget->update();
 }
 
-void UiTranslator::detachAllStyles()
+void InterfaceTranslator::detachAllStyles()
 {
   if (!proxy_style_)
   {
@@ -815,7 +766,7 @@ void UiTranslator::detachAllStyles()
   styled_widgets_.clear();
 }
 
-void UiTranslator::processWidget(QWidget *widget)
+void InterfaceTranslator::processWidget(QWidget *widget)
 {
   if (!widget)
     return;
@@ -839,11 +790,10 @@ void UiTranslator::processWidget(QWidget *widget)
       note_raw(group->title(), "groupbox");
     if (auto *combo = qobject_cast<QComboBox *>(widget))
     {
-      if (!combo->property(kKeepTextProperty).toBool())
+      const int limit = std::min(combo->count(), 200);
+      for (int i = 0; i < limit; ++i)
       {
-        const int limit = std::min(combo->count(), 200);
-        for (int i = 0; i < limit; ++i)
-          note_raw(combo->itemText(i), "combo-item");
+        note_raw(combo->itemText(i), "combo-item");
       }
     }
     if (auto *tabs = qobject_cast<QTabBar *>(widget))
@@ -863,29 +813,12 @@ void UiTranslator::processWidget(QWidget *widget)
     }
   }
 
-  const bool direct_text = widget->property("idazhcn_direct_text").toBool();
-  if (auto *button = qobject_cast<QAbstractButton *>(widget))
+  if (auto *label = qobject_cast<QLabel *>(widget))
   {
-    if (direct_text)
-    {
-      processTrackedText(widget, QStringLiteral("text"), button->text(),
-                         [button](const QString &s) { button->setText(s); }, TextContext::Plain);
-    }
-  }
-  else if (auto *label = qobject_cast<QLabel *>(widget))
-  {
-    if (direct_text || Qt::mightBeRichText(label->text()))
+    if (Qt::mightBeRichText(label->text()))
     {
       processTrackedText(widget, QStringLiteral("text"), label->text(),
                          [label](const QString &s) { label->setText(s); }, TextContext::Plain);
-    }
-  }
-  else if (auto *group = qobject_cast<QGroupBox *>(widget))
-  {
-    if (direct_text)
-    {
-      processTrackedText(widget, QStringLiteral("title"), group->title(),
-                         [group](const QString &s) { group->setTitle(s); }, TextContext::Plain);
     }
   }
 
@@ -947,24 +880,14 @@ void UiTranslator::processWidget(QWidget *widget)
   }
 }
 
-void UiTranslator::restoreWidget(QWidget *widget)
+void InterfaceTranslator::restoreWidget(QWidget *widget)
 {
   if (!widget)
     return;
-  if (auto *button = qobject_cast<QAbstractButton *>(widget))
-  {
-    restoreTrackedText(widget, QStringLiteral("text"), button->text(),
-                       [button](const QString &s) { button->setText(s); });
-  }
-  else if (auto *label = qobject_cast<QLabel *>(widget))
+  if (auto *label = qobject_cast<QLabel *>(widget))
   {
     restoreTrackedText(widget, QStringLiteral("text"), label->text(),
                        [label](const QString &s) { label->setText(s); });
-  }
-  else if (auto *group = qobject_cast<QGroupBox *>(widget))
-  {
-    restoreTrackedText(widget, QStringLiteral("title"), group->title(),
-                       [group](const QString &s) { group->setTitle(s); });
   }
 
   if (auto *edit = qobject_cast<QLineEdit *>(widget))
@@ -1011,7 +934,7 @@ void UiTranslator::restoreWidget(QWidget *widget)
     restoreAction(dock->toggleViewAction());
 }
 
-void UiTranslator::scheduleSweep(int delay_ms)
+void InterfaceTranslator::scheduleSweep(int delay_ms)
 {
   if (!active_ || sweeping_ || shutting_down_ || !debounce_timer_)
     return;
@@ -1024,7 +947,7 @@ void UiTranslator::scheduleSweep(int delay_ms)
     debounce_timer_->start(delay_ms);
 }
 
-void UiTranslator::processTreeNow(QWidget *root)
+void InterfaceTranslator::processTreeNow(QWidget *root)
 {
   if (!active_ || !root || sweeping_ || applying_ || shutting_down_)
     return;
@@ -1044,7 +967,7 @@ void UiTranslator::processTreeNow(QWidget *root)
   flushMissingLog();
 }
 
-void UiTranslator::sweepNow()
+void InterfaceTranslator::sweepNow()
 {
   if (!active_ || sweeping_ || shutting_down_ || !QApplication::instance())
     return;
@@ -1061,13 +984,13 @@ void UiTranslator::sweepNow()
   flushMissingLog();
 }
 
-void UiTranslator::refreshNow()
+void InterfaceTranslator::refreshNow()
 {
   if (active_)
     sweepNow();
 }
 
-void UiTranslator::startTimers()
+void InterfaceTranslator::startTimers()
 {
   if (!QApplication::instance())
     return;
@@ -1089,7 +1012,7 @@ void UiTranslator::startTimers()
   QApplication::instance()->installEventFilter(this);
 }
 
-void UiTranslator::stopTimers()
+void InterfaceTranslator::stopTimers()
 {
   if (QApplication::instance())
     QApplication::instance()->removeEventFilter(this);
@@ -1099,7 +1022,7 @@ void UiTranslator::stopTimers()
     sweep_timer_->stop();
 }
 
-bool UiTranslator::setActive(bool active)
+bool InterfaceTranslator::setActive(bool active)
 {
   if (!initialized_)
   {
@@ -1161,7 +1084,7 @@ bool UiTranslator::setActive(bool active)
   return true;
 }
 
-void UiTranslator::shutdown()
+void InterfaceTranslator::shutdown()
 {
   if (shutting_down_)
     return;
@@ -1209,7 +1132,7 @@ void UiTranslator::shutdown()
   initialized_ = false;
 }
 
-bool UiTranslator::eventFilter(QObject *watched, QEvent *event)
+bool InterfaceTranslator::eventFilter(QObject *watched, QEvent *event)
 {
   if (!active_ || sweeping_ || applying_ || shutting_down_ || !event)
     return QObject::eventFilter(watched, event);
@@ -1271,9 +1194,6 @@ bool UiTranslator::eventFilter(QObject *watched, QEvent *event)
     case QEvent::ChildPolished:
       scheduleSweep(0);
       break;
-    case QEvent::DynamicPropertyChange:
-    case QEvent::LayoutRequest:
-      break;
     case QEvent::Paint:
     {
       if (debug_log_path_.size() && !logged_main_paint_)
@@ -1308,7 +1228,7 @@ bool UiTranslator::eventFilter(QObject *watched, QEvent *event)
   return QObject::eventFilter(watched, event);
 }
 
-bool UiTranslator::isCandidateMissingText(const QString &raw) const
+bool InterfaceTranslator::isCandidateMissingText(const QString &raw) const
 {
   const QString text = raw.trimmed();
   if (text.size() < 2 || text.size() > 140)
@@ -1344,7 +1264,7 @@ bool UiTranslator::isCandidateMissingText(const QString &raw) const
   return true;
 }
 
-void UiTranslator::noteMissingText(const QString &raw, const QString &where) const
+void InterfaceTranslator::noteMissingText(const QString &raw, const QString &where) const
 {
   if (debug_log_path_.isEmpty() || !active_)
     return;
@@ -1357,7 +1277,7 @@ void UiTranslator::noteMissingText(const QString &raw, const QString &where) con
   missing_pending_.append(where + QLatin1Char('\t') + candidate);
 }
 
-void UiTranslator::flushMissingLog()
+void InterfaceTranslator::flushMissingLog()
 {
   if (debug_log_path_.isEmpty() || missing_pending_.isEmpty())
     return;
@@ -1373,7 +1293,7 @@ void UiTranslator::flushMissingLog()
   missing_pending_.clear();
 }
 
-QString UiTranslator::diagnosticClassPath(QObject *object) const
+QString InterfaceTranslator::diagnosticClassPath(QObject *object) const
 {
   QStringList names;
   const QMetaObject *meta = object ? object->metaObject() : nullptr;
@@ -1387,7 +1307,7 @@ QString UiTranslator::diagnosticClassPath(QObject *object) const
   return names.join(QLatin1Char('>'));
 }
 
-QString UiTranslator::writeDiagnostics(const QString &path, const QString &language_code) const
+QString InterfaceTranslator::writeDiagnostics(const QString &path, const QString &language_code) const
 {
   if (!QApplication::instance())
     return QStringLiteral("QApplication is not available");
@@ -1483,7 +1403,6 @@ QString UiTranslator::writeDiagnostics(const QString &path, const QString &langu
       emit_property(QStringLiteral("title"), group->title(), true);
     if (auto *combo = qobject_cast<QComboBox *>(widget))
     {
-      const bool keep_text = combo->property(kKeepTextProperty).toBool();
       const int count = std::min(combo->count(), 100);
       for (int i = 0; i < count; ++i)
       {
@@ -1492,8 +1411,7 @@ QString UiTranslator::writeDiagnostics(const QString &path, const QString &langu
           continue;
         bool changed = false;
         const QString display =
-            (active_ && !keep_text) ? catalog_.translate(source, TextContext::Plain, &changed)
-                                    : source;
+            active_ ? catalog_.translate(source, TextContext::Plain, &changed) : source;
         emit_line(QStringLiteral("combo\t%1\t%2\t%3\t%4\t%5")
                       .arg(class_path)
                       .arg(i)

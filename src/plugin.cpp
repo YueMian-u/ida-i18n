@@ -1,12 +1,11 @@
 #include <QApplication>
+#include <QByteArray>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
-#include <QPointer>
 #include <QSettings>
+#include <QString>
 #include <QTimer>
-#include <QVBoxLayout>
-#include <QWidget>
 
 #include <ida.hpp>
 #include <idp.hpp>
@@ -14,30 +13,43 @@
 #include <kernwin.hpp>
 #include <diskio.hpp>
 
-#include <ida_i18n/language_panel.h>
-#include <ida_i18n/ui_translator.h>
+#include "languages.h"
+#include "interface_translator.h"
 
 #include <memory>
+#include <utility>
+#include <vector>
 
 class plugin_ctx_t;
 
 namespace
 {
-constexpr const char *kLanguageActionId = "idai18n:language";
+constexpr const char *kLanguageMenuName = "idai18n:language_menu";
+constexpr const char *kLanguageMenuLabel = "Language";
+constexpr const char *kLanguageMenuParent = "Options/";
+constexpr const char *kLanguageMenuPath = "Options/Language/";
 constexpr const char *kDiagnosticsActionId = "idai18n:diagnostics";
 constexpr const char *kLanguageChinese = "zh_CN";
-constexpr const char *kLanguageEnglish = "en";
-constexpr const char *kPanelWidgetTitle = "ida-i18n";
 
-struct OpenLanguagePanelHandler final : public action_handler_t
+struct LanguageActionHandler final : public action_handler_t
 {
-  explicit OpenLanguagePanelHandler(plugin_ctx_t &ctx) : ctx_(ctx) {}
+  LanguageActionHandler(plugin_ctx_t &ctx, QByteArray action_id, QString language_code)
+      : ctx_(ctx), action_id_(std::move(action_id)), language_code_(std::move(language_code))
+  {
+  }
+
   int idaapi activate(action_activation_ctx_t *) override;
   action_state_t idaapi update(action_update_ctx_t *) override
   {
     return AST_ENABLE_ALWAYS;
   }
+
+  const QByteArray &actionId() const { return action_id_; }
+  const QString &languageCode() const { return language_code_; }
+
   plugin_ctx_t &ctx_;
+  QByteArray action_id_;
+  QString language_code_;
 };
 
 struct DiagnosticsHandler final : public action_handler_t
@@ -62,12 +74,6 @@ QString config_file_path()
   return QDir(QString::fromUtf8(user_dir)).filePath(QStringLiteral("ida_i18n.ini"));
 }
 
-bool is_valid_language(const QString &language)
-{
-  return language == QLatin1String(kLanguageChinese)
-         || language == QLatin1String(kLanguageEnglish);
-}
-
 QString load_language_setting()
 {
   const QString path = config_file_path();
@@ -75,14 +81,14 @@ QString load_language_setting()
   settings.beginGroup(QStringLiteral("ui"));
   const QString language = settings.value(QStringLiteral("language")).toString().trimmed();
   settings.endGroup();
-  if (is_valid_language(language))
+  if (isSupportedLanguage(language))
     return language;
   return QString::fromLatin1(kLanguageChinese);
 }
 
 bool save_language_setting(const QString &language, QString *error)
 {
-  if (!is_valid_language(language))
+  if (!isSupportedLanguage(language))
   {
     if (error)
       *error = QStringLiteral("Unsupported language code: %1").arg(language);
@@ -116,12 +122,12 @@ class plugin_ctx_t final : public plugmod_t, public event_listener_t
 {
 public:
   plugin_ctx_t()
-      : language_handler_(*this), diagnostics_handler_(*this),
-        translator_(std::make_unique<UiTranslator>())
+      : diagnostics_handler_(*this), translator_(std::make_unique<InterfaceTranslator>())
   {
     hooked_ = this->hook_event_listener(HT_UI, this, HKCB_GLOBAL);
+    const QString initial_language = load_language_setting();
     QString init_error;
-    initialized_ = translator_->initialize(&init_error);
+    initialized_ = translator_->initialize(&init_error, initial_language);
     debug_enabled_ = !QT::qEnvironmentVariableIsEmpty("IDAI18N_DEBUG");
     translator_->logMessage(QStringLiteral("plugin context constructed; UI listener=%1")
                                 .arg(hooked_ ? QStringLiteral("ok") : QStringLiteral("failed")));
@@ -142,10 +148,10 @@ public:
                            return;
                          }
                          if (!initialized_ || !language_loaded_ || !menu_attached_
-                             || !language_action_registered_)
+                             || !language_actions_registered_)
                            bootstrap(QStringLiteral("retry timer"));
-                         if (initialized_ && menu_attached_ && language_action_registered_
-                             && diagnostics_registered_)
+                         if (initialized_ && menu_attached_ && language_actions_registered_
+                             && (!debug_enabled_ || diagnostics_registered_))
                            retry_timer->stop();
                        });
       retry_timer->start();
@@ -159,28 +165,10 @@ public:
 
   virtual bool idaapi run(size_t) override { return false; }
 
-  virtual ssize_t idaapi on_event(ssize_t code, va_list va) override
+  virtual ssize_t idaapi on_event(ssize_t code, va_list) override
   {
     if (shutting_down_)
       return 0;
-    if (code == ui_widget_visible)
-    {
-      TWidget *widget = va_arg(va, TWidget *);
-      if (widget && widget == panel_widget_)
-        ensure_panel_content(widget);
-      return 0;
-    }
-    if (code == ui_widget_invisible)
-    {
-      TWidget *widget = va_arg(va, TWidget *);
-      if (widget && widget == panel_widget_)
-      {
-        panel_widget_ = nullptr;
-        panel_ui_ = nullptr;
-        panel_populated_ = false;
-      }
-      return 0;
-    }
     if (code == ui_ready_to_run || code == ui_database_inited)
     {
       bootstrap(code == ui_ready_to_run ? QStringLiteral("ui_ready_to_run")
@@ -189,27 +177,25 @@ public:
     return 0;
   }
 
-  void open_language_panel();
+  bool apply_language(const QString &language, QString *error);
   void dump_diagnostics();
 
 private:
   void bootstrap(const QString &reason);
   void ensure_registered();
   void ensure_menu_attached();
-  void ensure_panel_content(TWidget *widget);
-  bool apply_language(const QString &language, QString *error);
+  void ensure_language_actions();
+  void clear_language_actions();
+  void update_language_checks();
   void shutdown();
 
-  OpenLanguagePanelHandler language_handler_;
   DiagnosticsHandler diagnostics_handler_;
-  std::unique_ptr<UiTranslator> translator_;
+  std::unique_ptr<InterfaceTranslator> translator_;
+  std::vector<std::unique_ptr<LanguageActionHandler>> language_handlers_;
   QString language_;
-  TWidget *panel_widget_ = nullptr;
-  QPointer<LanguagePanel> panel_ui_;
-  bool panel_populated_ = false;
   bool hooked_ = false;
   bool initialized_ = false;
-  bool language_action_registered_ = false;
+  bool language_actions_registered_ = false;
   bool diagnostics_registered_ = false;
   bool menu_attached_ = false;
   bool language_loaded_ = false;
@@ -217,10 +203,13 @@ private:
   bool debug_enabled_ = false;
 };
 
-int idaapi OpenLanguagePanelHandler::activate(action_activation_ctx_t *)
+int idaapi LanguageActionHandler::activate(action_activation_ctx_t *)
 {
-  ctx_.open_language_panel();
-  return 1;
+  QString error;
+  if (ctx_.apply_language(language_code_, &error))
+    return 1;
+  msg("[ida-i18n] %s\n", error.toUtf8().constData());
+  return 0;
 }
 
 int idaapi DiagnosticsHandler::activate(action_activation_ctx_t *)
@@ -251,7 +240,9 @@ void plugin_ctx_t::bootstrap(const QString &reason)
   if (!initialized_)
   {
     QString error;
-    if (!translator_->initialize(&error))
+    const QString initial_language =
+        language_.isEmpty() ? load_language_setting() : language_;
+    if (!translator_->initialize(&error, initial_language))
     {
       translator_->logMessage(QStringLiteral("catalog initialization failed: %1").arg(error));
       return;
@@ -266,40 +257,31 @@ void plugin_ctx_t::bootstrap(const QString &reason)
 
   ensure_registered();
   ensure_menu_attached();
+  ensure_language_actions();
 
   if (!language_loaded_)
   {
     language_ = load_language_setting();
     language_loaded_ = true;
-    const bool activate = language_ == QLatin1String(kLanguageChinese);
-    if (!translator_->setActive(activate))
+    if (!translator_->setLanguage(language_))
     {
       translator_->logMessage(QStringLiteral("failed to apply initial language %1").arg(language_));
     }
+    update_language_checks();
     translator_->logMessage(QStringLiteral("initial language: %1 (active=%2)")
                                 .arg(language_)
                                 .arg(translator_->isActive() ? 1 : 0));
   }
-  else if (translator_->isActive())
+  else
   {
-    translator_->refreshNow();
+    update_language_checks();
+    if (translator_->isActive())
+      translator_->refreshNow();
   }
 }
 
 void plugin_ctx_t::ensure_registered()
 {
-  if (!language_action_registered_)
-  {
-    action_desc_t desc = ACTION_DESC_LITERAL_OWNER(
-        kLanguageActionId, "&Language", &language_handler_, this, nullptr,
-        "Show the language panel on the right side", -1,
-        ADF_OT_PLUGMOD | ADF_GLOBAL | ADF_NO_UNDO);
-    language_action_registered_ = register_action(desc);
-    translator_->logMessage(QStringLiteral("register language action: %1")
-                                .arg(language_action_registered_ ? QStringLiteral("ok")
-                                                                 : QStringLiteral("failed")));
-  }
-
   if (debug_enabled_ && !diagnostics_registered_)
   {
     action_desc_t desc = ACTION_DESC_LITERAL_OWNER(
@@ -315,55 +297,100 @@ void plugin_ctx_t::ensure_registered()
 
 void plugin_ctx_t::ensure_menu_attached()
 {
-  if (menu_attached_ || !language_action_registered_)
+  if (menu_attached_)
     return;
-  QString path;
-  if (attach_action_to_menu("Options/General...", kLanguageActionId, SETMENU_APP))
-    path = QStringLiteral("Options/General...");
-  else if (attach_action_to_menu("Options/", kLanguageActionId, SETMENU_APP | SETMENU_ENSURE_SEP))
-    path = QStringLiteral("Options/");
-  else if (attach_action_to_menu("Options", kLanguageActionId, SETMENU_APP))
-    path = QStringLiteral("Options");
-  if (!path.isEmpty())
-  {
-    menu_attached_ = true;
-    translator_->logMessage(QStringLiteral("attached language action after %1").arg(path));
-  }
+  menu_attached_ = create_menu(kLanguageMenuName, kLanguageMenuLabel, kLanguageMenuParent);
+  translator_->logMessage(QStringLiteral("create language submenu: %1")
+                              .arg(menu_attached_ ? QStringLiteral("ok")
+                                                  : QStringLiteral("failed")));
 }
 
-void plugin_ctx_t::ensure_panel_content(TWidget *widget)
+void plugin_ctx_t::ensure_language_actions()
 {
-  if (!widget || panel_populated_)
+  if (language_actions_registered_ || !menu_attached_)
+    return;
+  bool all_registered = true;
+  language_handlers_.reserve(static_cast<std::size_t>(supportedLanguages().size()));
+  for (const LanguageInfo &language : supportedLanguages())
   {
-    if (panel_ui_)
-      panel_ui_->setCurrentLanguage(language_);
-    return;
+    const QByteArray action_id = QByteArray("idai18n:lang_") + language.code;
+    auto handler = std::make_unique<LanguageActionHandler>(
+        *this, action_id, QString::fromLatin1(language.code));
+    action_desc_t desc = ACTION_DESC_LITERAL_OWNER(
+        handler->actionId().constData(), language.native_name, handler.get(), this, nullptr,
+        "Select the IDA interface language", -1,
+        ADF_OT_PLUGMOD | ADF_GLOBAL | ADF_NO_UNDO | ADF_CHECKABLE | ADF_NO_HIGHLIGHT);
+    if (!register_action(desc))
+    {
+      translator_->logMessage(QStringLiteral("register language action failed: %1")
+                                  .arg(QString::fromLatin1(handler->actionId())));
+      all_registered = false;
+      continue;
+    }
+    bool attached = attach_action_to_menu(kLanguageMenuPath, handler->actionId().constData(),
+                                          SETMENU_APP);
+    if (!attached)
+    {
+      attached = attach_action_to_menu("Options/Language", handler->actionId().constData(),
+                                       SETMENU_APP);
+    }
+    if (!attached)
+    {
+      translator_->logMessage(QStringLiteral("attach language action failed: %1")
+                                  .arg(QString::fromLatin1(handler->actionId())));
+      unregister_action(handler->actionId().constData());
+      all_registered = false;
+      continue;
+    }
+    language_handlers_.push_back(std::move(handler));
   }
-  auto *container = reinterpret_cast<QWidget *>(widget);
-  if (!container)
-    return;
-  auto *panel = new LanguagePanel(
-      language_, [this](const QString &code, QString *error)
-      { return apply_language(code, error); },
-      container);
-  auto *layout = new QVBoxLayout(container);
-  layout->setContentsMargins(0, 0, 0, 0);
-  layout->setSpacing(0);
-  layout->addWidget(panel);
-  panel_ui_ = panel;
-  panel_populated_ = true;
-  translator_->logMessage(QStringLiteral("language panel content created"));
-  if (translator_->isActive())
-    translator_->refreshNow();
+  language_actions_registered_ = all_registered
+                                 && language_handlers_.size()
+                                        == static_cast<std::size_t>(supportedLanguages().size());
+  translator_->logMessage(QStringLiteral("register language actions: %1 (%2/%3)")
+                              .arg(language_actions_registered_ ? QStringLiteral("ok")
+                                                                : QStringLiteral("failed"))
+                              .arg(language_handlers_.size())
+                              .arg(supportedLanguages().size()));
+  if (!language_actions_registered_)
+    clear_language_actions();
+}
+
+void plugin_ctx_t::clear_language_actions()
+{
+  for (const auto &handler : language_handlers_)
+  {
+    const char *id = handler->actionId().constData();
+    detach_action_from_menu(kLanguageMenuPath, id);
+    detach_action_from_menu("Options/Language", id);
+    unregister_action(id);
+  }
+  language_handlers_.clear();
+  language_actions_registered_ = false;
+}
+
+void plugin_ctx_t::update_language_checks()
+{
+  for (const auto &handler : language_handlers_)
+  {
+    update_action_checked(handler->actionId().constData(),
+                          handler->languageCode() == language_);
+  }
 }
 
 bool plugin_ctx_t::apply_language(const QString &language, QString *error)
 {
-  if (!is_valid_language(language))
+  if (!isSupportedLanguage(language))
   {
     if (error)
       *error = QStringLiteral("Unsupported language code: %1").arg(language);
     return false;
+  }
+  if (language == language_)
+  {
+    update_language_checks();
+    translator_->refreshNow();
+    return true;
   }
   const QString previous = language_;
   QString save_error;
@@ -375,56 +402,22 @@ bool plugin_ctx_t::apply_language(const QString &language, QString *error)
     return false;
   }
 
-  const bool ok = translator_->setActive(language == QLatin1String(kLanguageChinese));
+  const bool ok = translator_->setLanguage(language);
   if (!ok)
   {
     QString ignored;
     save_language_setting(previous, &ignored);
+    translator_->setLanguage(previous);
     if (error)
       *error = QStringLiteral("Failed to activate interface language %1").arg(language);
     return false;
   }
   language_ = language;
-  if (panel_ui_)
-    panel_ui_->setCurrentLanguage(language_);
+  update_language_checks();
   ensure_menu_attached();
   translator_->refreshNow();
   translator_->logMessage(QStringLiteral("language changed to %1").arg(language_));
   return true;
-}
-
-void plugin_ctx_t::open_language_panel()
-{
-  bootstrap(QStringLiteral("open language panel"));
-  if (!initialized_ || !language_loaded_)
-    return;
-
-  TWidget *tw = find_widget(kPanelWidgetTitle);
-  if (tw)
-  {
-    panel_widget_ = tw;
-    ensure_panel_content(tw);
-    activate_widget(tw, true);
-    translator_->refreshNow();
-    return;
-  }
-
-  panel_widget_ = create_empty_widget(kPanelWidgetTitle);
-  if (!panel_widget_)
-  {
-    translator_->logMessage(QStringLiteral("create_empty_widget failed"));
-    return;
-  }
-  const char *dest = find_widget("IDA View-A") ? "IDA View-A" : nullptr;
-  display_widget(panel_widget_,
-                 WOPN_DP_RIGHT | WOPN_DP_SZHINT | WOPN_PERSIST | WOPN_NOT_CLOSED_BY_ESC,
-                 dest);
-  if (panel_widget_ && !panel_populated_)
-    ensure_panel_content(panel_widget_);
-  if (panel_widget_)
-    activate_widget(panel_widget_, true);
-  translator_->refreshNow();
-  translator_->logMessage(QStringLiteral("language panel displayed on the right"));
 }
 
 void plugin_ctx_t::dump_diagnostics()
@@ -455,19 +448,15 @@ void plugin_ctx_t::shutdown()
   if (shutting_down_)
     return;
   shutting_down_ = true;
+  clear_language_actions();
   if (menu_attached_)
   {
-    detach_action_from_menu("Options/", kLanguageActionId);
-    detach_action_from_menu("Options", kLanguageActionId);
-    detach_action_from_menu("Options/General...", kLanguageActionId);
+    delete_menu(kLanguageMenuName);
+    menu_attached_ = false;
   }
-  if (language_action_registered_)
-    unregister_action(kLanguageActionId);
   if (diagnostics_registered_)
     unregister_action(kDiagnosticsActionId);
-  language_action_registered_ = false;
   diagnostics_registered_ = false;
-  menu_attached_ = false;
   if (hooked_)
   {
     unhook_event_listener(HT_UI, this);
@@ -486,9 +475,6 @@ void plugin_ctx_t::shutdown()
       translator_.release();
     }
   }
-  panel_widget_ = nullptr;
-  panel_ui_ = nullptr;
-  panel_populated_ = false;
   initialized_ = false;
 }
 
@@ -499,12 +485,12 @@ static plugmod_t *idaapi init()
   return new plugin_ctx_t();
 }
 
-static const char comment[] = "Simplified Chinese / English interface switching for IDA Pro";
+static const char comment[] = "Multilingual interface switching for IDA Pro";
 static const char help[] =
     "ida-i18n\n"
     "\n"
-    "Translates the IDA Pro interface into Simplified Chinese at runtime and allows\n"
-    "switching between Simplified Chinese and English from the right-side ida-i18n panel.\n"
+    "Translates the IDA Pro interface at runtime and lets you switch languages\n"
+    "from Options -> Language in the IDA menu bar.\n"
     "The plugin does not modify any IDA installation files.\n";
 static const char wanted_name[] = "ida-i18n";
 static const char wanted_hotkey[] = "";

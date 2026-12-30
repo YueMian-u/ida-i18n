@@ -1,11 +1,9 @@
 #pragma once
 
-#include <ida_i18n/translation_catalog.h>
+#include "language_catalog.h"
 
-#include <QHash>
 #include <QAction>
-#include <QApplication>
-#include <QComboBox>
+#include <QHash>
 #include <QObject>
 #include <QPointer>
 #include <QProxyStyle>
@@ -18,27 +16,23 @@
 
 #include <functional>
 
-class UiTranslator : public QObject
+class InterfaceTranslator : public QObject
 {
 public:
-  explicit UiTranslator(QObject *parent = nullptr);
-  ~UiTranslator() override;
+  explicit InterfaceTranslator(QObject *parent = nullptr);
+  ~InterfaceTranslator() override;
 
-  bool initialize(QString *error = nullptr);
-  bool setActive(bool active);
+  bool initialize(QString *error = nullptr,
+                  const QString &language_code = QStringLiteral("zh_CN"));
+  bool setLanguage(const QString &language_code);
   bool isActive() const { return active_; }
   void refreshNow();
   void shutdown();
 
-  int catalogSize() const { return catalog_.size(); }
   QString appStyleName() const;
   QString proxyBaseStyleName() const;
   QString writeDiagnostics(const QString &path, const QString &language_code) const;
   void logMessage(const QString &message) const;
-
-  QString styleTranslate(const QString &raw, bool *changed = nullptr) const;
-  QString plainTranslate(const QString &raw, TextContext context, bool *changed = nullptr) const;
-  void noteMissingText(const QString &raw, const QString &where) const;
 
 private:
   friend class TranslationProxyStyle;
@@ -51,6 +45,7 @@ private:
 
   bool eventFilter(QObject *watched, QEvent *event) override;
 
+  bool setActive(bool active);
   void scheduleSweep(int delay_ms);
   void sweepNow();
   void processTreeNow(QWidget *root);
@@ -71,8 +66,8 @@ private:
                           TextContext context);
   void restoreTrackedText(QObject *object, const QString &id, const QString &current,
                           const std::function<void(const QString &)> &setter);
-  bool translateText(const QString &original, TextContext context, QString *translated,
-                     bool *changed) const;
+  QString styleTranslate(const QString &raw, bool *changed = nullptr) const;
+  void noteMissingText(const QString &raw, const QString &where) const;
 
   void openDebugLog();
   void logLine(const QString &message) const;
@@ -84,7 +79,7 @@ private:
   static QString appliedPropertyName(const QString &id);
   static bool containsCjk(const QString &text);
 
-  TranslationCatalog catalog_;
+  LanguageCatalog catalog_;
   bool initialized_ = false;
   bool active_ = false;
   bool sweeping_ = false;
